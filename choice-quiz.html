@@ -1125,6 +1125,34 @@
                 errorMessage.style.display = 'block';
             };
 
+            const formatBlanks = (prompt, answer) => {
+                let pattern = /_+/g;
+                const blanks = prompt.match(pattern);
+                if (!blanks) return prompt;
+
+                const masks = answer.trim().split(/\s+/).map(word => '_'.repeat(word.length));
+                let wordsPerGap = 1;
+                if (blanks.length !== masks.length) {
+                    // Respect explicit word slots first. Otherwise divide the answer
+                    // evenly across gaps, e.g. four words in "___ and ___" form two pairs.
+                    pattern = /_+(?:[ \t]+_+)*/g;
+                    const gapCount = prompt.match(pattern).length;
+                    if (masks.length % gapCount !== 0) return prompt;
+                    wordsPerGap = masks.length / gapCount;
+                }
+
+                // Match only the blanks so separators such as "and" or a comma stay intact.
+                const wordChar = /[\p{L}\p{N}]/u;
+                let index = 0;
+                return prompt.replace(pattern, (blank, offset) => {
+                    const left = wordChar.test(prompt.charAt(offset - 1)) ? ' ' : '';
+                    const right = wordChar.test(prompt.charAt(offset + blank.length)) ? ' ' : '';
+                    const group = masks.slice(index, index + wordsPerGap).join(' ');
+                    index += wordsPerGap;
+                    return left + group + right;
+                });
+            };
+
             const startQuiz = async () => {
                 const inputText = jsonInput.value.trim();
                 let parsedJson;
@@ -1171,29 +1199,7 @@
                                 throw new Error(`The answer for ${qIdentifier} was not found in its 'options' array.`);
                             }
                         } else if (type === 'blank') {
-                            // Compute exact underscore count for each word in answer (e.g. "solve a" -> "_____ _")
-                            const answerUnderscores = question.answer
-                                .trim()
-                                .split(/\s+/)
-                                .map(word => '_'.repeat(word.length))
-                                .join(' ');
-
-                            // Intelligently replace any underscore cluster in the question (even if glued e.g. "_____riddle")
-                            // and ensure proper spacing with adjacent words/punctuation
-                            question.question = question.question.replace(
-                                /([^\s_])?[\t ]*(_+(?:[\t ]*_+)*)[\t ]*([^\s_])?/,
-                                (match, beforeChar, underscores, afterChar) => {
-                                    let result = answerUnderscores;
-                                    if (beforeChar) {
-                                        result = beforeChar + ' ' + result;
-                                    }
-                                    if (afterChar) {
-                                        const isPunctuation = /^[.,?!;:’”")\]}]/.test(afterChar);
-                                        result = result + (isPunctuation ? '' : ' ') + afterChar;
-                                    }
-                                    return result;
-                                }
-                            );
+                            question.question = formatBlanks(question.question, question.answer);
                         } else {
                             throw new Error(`${qIdentifier} has an invalid type: '${type}'. Must be 'choice' or 'blank'.`);
                         }
