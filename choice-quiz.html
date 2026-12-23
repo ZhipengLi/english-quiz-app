@@ -872,9 +872,15 @@
 
             const defaultQuizObject = {
               "text": "This is a sample text for the quiz. You can replace it with your own content.",
-              "paragraph": "This is an optional paragraph property. It provides additional context or a specific block of text relevant to the quiz questions below. You can delete this property to see the button gray out.\n\nHere is a second paragraph. Hover over me to see the tooltip in action! It will extract the first 20 characters seamlessly.\n\nAnd finally, a third short paragraph to test the rendering.",
-              "translation": "这是一个可选的段落属性。它提供了与下面测验问题相关的附加上下文或特定文本块。您可以删除此属性以看到按钮变灰。\n\n这是第二段。将鼠标悬停在我上方以查看工具提示的作用！它将无缝提取前20个字符。\n\n最后，一个用于测试渲染的第三个短段落。",
+              "paragraph": "This is an optional paragraph property. It provides additional context or a specific block of text relevant to the quiz questions below. You can delete this property to see the button gray out.\n\nHere is a second paragraph. Hover over me to see the tooltip in action! It will extract the first 20 characters seamlessly.\n\nAnd finally, a third short paragraph to test the rendering.\n\nThe optional quizMode field belongs at the root level of the JSON object. You can omit this field.\n\nstandard — Standard (One attempt per question).\n\nreverse-all — Generate reverse questions for all questions.\n\nreverse-incorrect — Generate reverse questions for incorrect answers. This is the default when quizMode is omitted.\n\nrepeat-incorrect — Repeat the question if the answer is incorrect.\n\nlistening — Listening Mode (Question hidden, auto-played audio).\n\nIf quizMode is missing, the app automatically selects reverse-incorrect.",
+              "translation": "这是一个可选的段落属性。它提供了与下面测验问题相关的附加上下文或特定文本块。您可以删除此属性以看到按钮变灰。\n\n这是第二段。将鼠标悬停在我上方以查看工具提示的作用！它将无缝提取前20个字符。\n\n最后，一个用于测试渲染的第三个短段落。\n\n可选字段 quizMode 应放在 JSON 对象的根级别。您可以省略此字段。\n\nstandard — 标准模式（每道题只能回答一次）。\n\nreverse-all — 为所有题目生成反向题目。\n\nreverse-incorrect — 仅为答错的题目生成反向题目。省略 quizMode 时，默认使用此模式。\n\nrepeat-incorrect — 答错后重复当前题目。\n\nlistening — 听力模式（隐藏题目并自动播放音频）。\n\n如果 JSON 中没有 quizMode，应用会自动选择 reverse-incorrect。",
+              "quizMode": "repeat-incorrect",
               "quiz": [
+                {
+                  "question": "Ch. 01 · Within AI, which field learns rules from examples, and which branch of that field learns many layers of representations? In that order, the two fields are {{machine learning}} and {{deep learning}}.",
+                  "type": "fillin",
+                  "explanation": "Machine learning learns rules from examples. Deep learning is a branch of machine learning that learns multiple layers of representations."
+                },
                 {
                   "question": "_____ _ riddle",
                   "type": "blank",
@@ -1006,13 +1012,65 @@
                 return null;
             };
 
+            const validQuizModes = new Set([
+                'standard',
+                'reverse-all',
+                'reverse-incorrect',
+                'repeat-incorrect',
+                'listening'
+            ]);
+
+            // Read optional quizMode from the JSON root and synchronize the setup radio buttons.
+            // When quizMode is omitted, default to reverse-incorrect.
+            const applyQuizModeFromJson = (parsedJson, strict = false) => {
+                const hasQuizMode = parsedJson && Object.prototype.hasOwnProperty.call(parsedJson, 'quizMode');
+                const mode = hasQuizMode ? parsedJson.quizMode : 'reverse-incorrect';
+
+                if (typeof mode !== 'string' || !validQuizModes.has(mode)) {
+                    if (strict) {
+                        throw new Error(
+                            "Invalid 'quizMode'. Use one of: standard, reverse-all, reverse-incorrect, repeat-incorrect, listening."
+                        );
+                    }
+                    return;
+                }
+
+                const radio = document.querySelector(`input[name="blank-mode"][value="${mode}"]`);
+                if (radio) {
+                    radio.checked = true;
+                    blankMode = mode;
+                }
+            };
+
+            const validateQuizModeInJson = (parsedJson) => {
+                if (parsedJson && Object.prototype.hasOwnProperty.call(parsedJson, 'quizMode')) {
+                    const mode = parsedJson.quizMode;
+                    if (typeof mode !== 'string' || !validQuizModes.has(mode)) {
+                        throw new Error(
+                            "Invalid 'quizMode'. Use one of: standard, reverse-all, reverse-incorrect, repeat-incorrect, listening."
+                        );
+                    }
+                }
+            };
+
+            // Also apply quizMode when valid JSON is pasted or edited in the setup box.
+            const syncQuizModeFromJsonInput = () => {
+                const inputText = jsonInput.value.trim();
+                if (!inputText || inputText.startsWith('http://') || inputText.startsWith('https://')) {
+                    return;
+                }
+
+                try {
+                    applyQuizModeFromJson(JSON.parse(inputText));
+                } catch (error) {
+                    // Ignore incomplete JSON while the user is typing. Start Quiz reports errors.
+                }
+            };
+
             const loadFromCookie = () => {
                 const savedJson = getCookie('quizJson');
-                if (savedJson) {
-                    jsonInput.value = savedJson;
-                } else {
-                    jsonInput.value = DEFAULT_QUIZ_JSON;
-                }
+                jsonInput.value = savedJson || DEFAULT_QUIZ_JSON;
+                syncQuizModeFromJsonInput();
             };
 
             const switchView = (viewName) => {
@@ -1053,6 +1111,9 @@
             const getCleanSpokenPrompt = (questionObj) => {
                 if (!questionObj || !questionObj.question) return "";
                 const raw = questionObj.question;
+                if (questionObj.type === 'fillin') {
+                    return raw.replace(/{{[\s\S]*?}}/g, ' blank ').replace(/\s+/g, ' ').trim();
+                }
                 // If it consists solely of underscores and a word/phrase, read the phrase directly
                 const stripped = raw.replace(/_+/g, '').trim();
                 if (stripped.length > 0 && stripped.length < 50 && !stripped.includes('?')) {
@@ -1125,6 +1186,39 @@
                 errorMessage.style.display = 'block';
             };
 
+            const escapeHtml = (value) => String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+
+            // A fillin question stores each answer inline between {{ and }}.
+            // Render one underscore per letter/digit in each hidden word.
+            const renderFillinQuestion = (prompt) => {
+                const pattern = /{{([\s\S]*?)}}/g;
+                let html = '';
+                let lastIndex = 0;
+                let match;
+
+                while ((match = pattern.exec(prompt)) !== null) {
+                    html += escapeHtml(prompt.slice(lastIndex, match.index));
+                    const phrase = match[1].trim();
+                    const maskedPhrase = phrase.split(/\s+/).map(word => {
+                        const count = [...word].filter(char => /[\p{L}\p{N}]/u.test(char)).length;
+                        return `<span class="spaced-underscores">${'_'.repeat(count || [...word].length)}</span>`;
+                    }).join('&nbsp;&nbsp;&nbsp;');
+                    html += maskedPhrase;
+                    lastIndex = pattern.lastIndex;
+                }
+
+                html += escapeHtml(prompt.slice(lastIndex));
+                return html;
+            };
+
+            const extractFillinAnswers = (prompt) =>
+                [...prompt.matchAll(/{{([\s\S]*?)}}/g)].map(match => match[1].trim());
+
             const formatBlanks = (prompt, answer) => {
                 let pattern = /_+/g;
                 const blanks = prompt.match(pattern);
@@ -1174,9 +1268,11 @@
                         parsedJson = await response.json();
                         finalJsonText = JSON.stringify(parsedJson, null, 2);
                         jsonInput.value = finalJsonText;
+                        applyQuizModeFromJson(parsedJson, true);
                     } else {
                         parsedJson = JSON.parse(inputText);
                         finalJsonText = inputText;
+                        applyQuizModeFromJson(parsedJson, true);
                     }
 
                     if (!parsedJson.quiz || !Array.isArray(parsedJson.quiz) || parsedJson.quiz.length === 0) {
@@ -1190,18 +1286,30 @@
                         const type = question.type || 'choice';
                         const qIdentifier = `Question ${index + 1} ("${question.question.substring(0,20)}...")`;
 
-                        if (typeof question.answer !== 'string' || question.answer.trim() === '') { 
-                            throw new Error(`${qIdentifier} must have a non-empty 'answer' of type string.`);
-                        }
-
-                        if (type === 'choice') { 
-                            if (!question.options || !Array.isArray(question.options) || !question.options.includes(question.answer)) { 
-                                throw new Error(`The answer for ${qIdentifier} was not found in its 'options' array.`);
+                        if (type === 'fillin') {
+                            if (typeof question.question !== 'string') {
+                                throw new Error(`${qIdentifier} must have a string 'question' for type 'fillin'.`);
                             }
-                        } else if (type === 'blank') {
-                            question.question = formatBlanks(question.question, question.answer);
+                            const fillinAnswers = extractFillinAnswers(question.question);
+                            if (fillinAnswers.length === 0 || fillinAnswers.some(answer => !answer)) {
+                                throw new Error(`${qIdentifier} must contain at least one non-empty {{answer}} phrase.`);
+                            }
+                            question.fillinAnswers = fillinAnswers;
+                            question.answer = fillinAnswers.join(' ');
                         } else {
-                            throw new Error(`${qIdentifier} has an invalid type: '${type}'. Must be 'choice' or 'blank'.`);
+                            if (typeof question.answer !== 'string' || question.answer.trim() === '') {
+                                throw new Error(`${qIdentifier} must have a non-empty 'answer' of type string.`);
+                            }
+
+                            if (type === 'choice') {
+                                if (!question.options || !Array.isArray(question.options) || !question.options.length || !question.options.includes(question.answer)) {
+                                    throw new Error(`The answer for ${qIdentifier} was not found in its 'options' array.`);
+                                }
+                            } else if (type === 'blank') {
+                                question.question = formatBlanks(question.question, question.answer);
+                            } else {
+                                throw new Error(`${qIdentifier} has an invalid type: '${type}'. Must be 'choice', 'blank', or 'fillin'.`);
+                            }
                         }
                     }
 
@@ -1343,12 +1451,14 @@
                 // Expand whitespace between adjacent underscore groups (including single underscores for words like "a")
                 safeHtml = safeHtml.replace(/(_+)(\s+)(?=_+)/g, '$1&nbsp;&nbsp;&nbsp;');
                 // Wrap all underscore sequences in spaced-underscores spans
-                const formattedQuestionHtml = safeHtml.replace(/(_+)/g, '<span class="spaced-underscores">$1</span>');
+                const formattedQuestionHtml = type === 'fillin'
+                    ? renderFillinQuestion(questionToDisplay.question)
+                    : safeHtml.replace(/(_+)/g, '<span class="spaced-underscores">$1</span>');
 
                 const speechPrompt = getCleanSpokenPrompt(questionToDisplay);
 
                 // Check if Listening Mode is enabled
-                if (blankMode === 'listening') {
+                if (blankMode === 'listening' && type !== 'fillin') {
                     questionTextElement.innerHTML = `
                         <div class="listening-card">
                             <div class="listening-badge">
@@ -1401,7 +1511,7 @@
                         button.addEventListener('click', handleOptionClick);
                         optionsContainer.appendChild(button);
                     });
-                } else if (type === 'blank') {
+                } else if (type === 'blank' || type === 'fillin') {
                     optionsContainer.classList.add('blank-form');
                     const input = document.createElement('input');
                     input.type = 'text';
@@ -1518,8 +1628,9 @@
                 input.disabled = true;
                 submitBtn.disabled = true;
                 
-                const normalizedUserAnswer = userAnswer.toLowerCase().replace(/\s+/g, '');
-                const normalizedCorrectAnswer = correctAnswer.toLowerCase().replace(/\s+/g, '');
+                const isFillin = currentQuestion.type === 'fillin';
+                const normalizedUserAnswer = userAnswer.toLowerCase().trim().replace(/\s+/g, isFillin ? ' ' : '');
+                const normalizedCorrectAnswer = correctAnswer.toLowerCase().trim().replace(/\s+/g, isFillin ? ' ' : '');
 
                 const isCorrect = normalizedUserAnswer === normalizedCorrectAnswer;
 
@@ -1536,7 +1647,7 @@
                     feedbackContainer.classList.add('incorrect');
                 }
                 
-                if (blankMode !== 'standard') { 
+                if (blankMode !== 'standard' && currentQuestion.type !== 'fillin') { 
                     if (!isSubStep) {
                         part1Correct = isCorrect;
                     } else {
@@ -1565,7 +1676,7 @@
                     
                     let willShowSubStep = false;
                     if (!isSubStep) {
-                        if (blankMode === 'listening' && !part1Correct) {
+                        if (blankMode === 'listening' && currentQuestion.type !== 'fillin' && !part1Correct) {
                             willShowSubStep = true;
                         } else if (currentQuestion.type === 'blank' && blankMode !== 'standard') {
                             if (blankMode === 'reverse-all') {
@@ -1599,7 +1710,7 @@
                 const currentQuestion = quizData[questionIdx];
                 const type = currentQuestion.type || 'choice';
 
-                const isRetryOrReverse = blankMode === 'listening' || (type === 'blank' && blankMode !== 'standard');
+                const isRetryOrReverse = (blankMode === 'listening' && type !== 'fillin') || (type === 'blank' && blankMode !== 'standard');
 
                 if (isRetryOrReverse) {
                     if (!isSubStep) {
@@ -1732,6 +1843,7 @@
                         const data = await response.json();
                         const finalJsonText = JSON.stringify(data, null, 2);
                         jsonInput.value = finalJsonText;
+                        applyQuizModeFromJson(data, true);
                     } catch (error) {
                         console.error("Failed to load from URL parameter:", error);
                         showInlineError(`Error loading from URL: ${error.message}`);
@@ -1751,6 +1863,7 @@
             animateBackground();
             initialize();
 
+            jsonInput.addEventListener('input', syncQuizModeFromJsonInput);
             startBtn.addEventListener('click', startQuiz);
             nextBtn.addEventListener('click', nextQuestion);
             restartBtn.addEventListener('click', restartQuiz);
